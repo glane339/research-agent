@@ -1,12 +1,12 @@
 """Markdown reports and JSONL provenance output."""
 
-import json
+import re
 from dataclasses import dataclass
-from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
 from .models import RunState
+from .ollama import detect_tool_shaped_content
 
 REQUIRED_SECTIONS = (
     "SOURCE-SUPPORTED FINDINGS",
@@ -14,6 +14,57 @@ REQUIRED_SECTIONS = (
     "UNKNOWNS / UNCERTAINTIES",
     "RECOMMENDED NEXT INVESTIGATIONS",
 )
+
+# Emitted by the controller's fallback report; a report containing it is
+# already accounted for by state.errors and needs no extra validation flags.
+FALLBACK_MARKER = "No final model report was available."
+
+_URL_PATTERN = re.compile(r"https?://[^\s\)\]>]+")
+
+
+@dataclass(frozen=True, slots=True)
+class ReportValidation:
+    ok: bool
+    problems: tuple[str, ...]
+
+
+def _cited_source_urls(report: str) -> list[str]:
+    marker = "### SOURCES"
+    start = report.find(marker)
+    if start == -1:
+        return []
+    section = report[start + len(marker) :]
+    next_heading = section.find("\n### ")
+    if next_heading != -1:
+        section = section[:next_heading]
+    return [match.rstrip(".,;:") for match in _URL_PATTERN.findall(section)]
+
+
+def validate_report(state: RunState) -> ReportValidation:
+    """Deterministic report/evidence correspondence check.
+
+    This is not semantic truth verification: it only confirms that cited
+    sources were actually retrieved, that a non-fallback report has at least
+    one piece of persisted evidence behind it, and that the report body is
+    not a malformed tool call. A run failing any check is degraded, never a
+    clean success.
+    """
+    problems: list[str] = []
+    report = state.final_report.strip()
+    if detect_tool_shaped_content(report):
+        return ReportValidation(
+            False, ("final report is a malformed tool call emitted as text",)
+        )
+    retrieved_urls = {item.source_url for item in state.evidence} | {
+        item.original_url for item in state.evidence
+    }
+    for url in _cited_source_urls(report):
+        if url not in retrieved_urls:
+            problems.append(f"cited source was never retrieved: {url}")
+    is_fallback = not report or FALLBACK_MARKER in report
+    if not is_fallback and not state.evidence:
+        problems.append("report is supported by no retrieved evidence")
+    return ReportValidation(not problems, tuple(problems))
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,68 +85,22 @@ def render_report(state: RunState) -> str:
 
 
 def write_run_outputs(
-    state: RunState, output_dir: Path, config: dict[str, Any]
+    state: RunState,
+    output_dir: Path,
+    config: dict[str, Any],
+    provenance: dict[str, Any] | None = None,
 ) -> RunOutputPaths:
-    run_dir = output_dir / state.run_id
-    run_dir.mkdir(parents=True, exist_ok=True)
-    paths = RunOutputPaths(
-        report_path=run_dir / "report.md", log_path=run_dir / "events.jsonl"
-    )
-    _write_evidence(state, run_dir)
-    paths.report_path.write_text(render_report(state), encoding="utf-8")
-    completion = {
-        "event": "run_completed",
-        "run_id": state.run_id,
-        "question": state.question,
-        "model": state.model,
-        "config": config,
-        "iterations": state.iterations,
-        "tool_calls": state.tool_calls,
-        "retrieved_source_urls": [item.source_url for item in state.evidence],
-        "errors": state.errors,
-        "report_path": str(paths.report_path),
-        "log_path": str(paths.log_path),
-    }
-    with paths.log_path.open("w", encoding="utf-8") as log_file:
-        for event in [*state.events, completion]:
-            log_file.write(
-                json.dumps(event, sort_keys=True, default=_json_default) + "\n"
-            )
-    return paths
+    """Persist a fully in-memory run in one shot.
 
+    Thin wrapper over `RunPersistence` (the incremental, crash-resilient
+    path the CLI uses) so both flows share one on-disk format.
+    """
+    from .persistence import RunPersistence
 
-def _write_evidence(state: RunState, run_dir: Path) -> None:
-    evidence_dir = run_dir / "evidence"
+    persistence = RunPersistence(output_dir, config, provenance=provenance)
+    persistence.on_run_started(state)
+    for event in state.events:
+        persistence.on_event(event)
     for evidence in state.evidence:
-        evidence_dir.mkdir(parents=True, exist_ok=True)
-        relative_text_path = Path("evidence") / f"{evidence.evidence_id}.txt"
-        text_path = run_dir / relative_text_path
-        content_bytes = evidence.content.encode("utf-8")
-        if evidence.content_sha256 != sha256(content_bytes).hexdigest():
-            raise ValueError("evidence hash does not match its persisted UTF-8 content")
-        text_path.write_bytes(content_bytes)
-        metadata_path = evidence_dir / f"{evidence.evidence_id}.json"
-        metadata_path.write_text(
-            json.dumps(
-                {
-                    "evidence_id": evidence.evidence_id,
-                    "original_url": evidence.original_url,
-                    "final_url": evidence.source_url,
-                    "provider": evidence.provider,
-                    "content_type": evidence.content_type,
-                    "retrieved_at": evidence.retrieved_at.isoformat(),
-                    "text_file": str(relative_text_path).replace("\\", "/"),
-                    "utf8_byte_length": len(content_bytes),
-                    "character_length": len(evidence.content),
-                    "content_sha256": evidence.content_sha256,
-                },
-                sort_keys=True,
-            ),
-            encoding="utf-8",
-        )
-
-
-def _json_default(value: object) -> str:
-    if isinstance(value, Path):
-        return str(value)
-    raise TypeError(f"cannot serialize {type(value).__name__}")
+        persistence.on_evidence(evidence)
+    return persistence.finalize(state)

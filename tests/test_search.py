@@ -119,7 +119,9 @@ def test_openalex_search_returns_empty_for_a_legitimate_zero_result_response() -
 
 
 @pytest.mark.parametrize("payload", [{}, {"results": "invalid"}])
-def test_openalex_search_rejects_malformed_provider_responses(payload: object) -> None:
+def test_openalex_search_rejects_malformed_provider_responses(
+    payload: dict[str, object],
+) -> None:
     """Would catch malformed API data being silently represented as an empty search."""
     provider = OpenAlexSearch(fetch_json=lambda _: payload)
 

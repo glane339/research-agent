@@ -4,7 +4,112 @@ from hashlib import sha256
 from pathlib import Path
 
 from research_agent.models import Evidence, RunState
-from research_agent.reporting import render_report, write_run_outputs
+from research_agent.reporting import render_report, validate_report, write_run_outputs
+
+
+def _evidence(url: str = "https://example.com/source") -> Evidence:
+    return Evidence(
+        evidence_id="source-001",
+        original_url=url,
+        source_url=url,
+        provider="openalex",
+        content="body",
+        retrieved_at=datetime.now(UTC),
+        content_type="text/html",
+        content_sha256=sha256(b"body").hexdigest(),
+    )
+
+
+def test_report_citing_retrieved_evidence_validates_clean() -> None:
+    state = RunState(
+        run_id="r",
+        question="q",
+        model="m",
+        started_at=datetime.now(UTC),
+        evidence=[_evidence()],
+        final_report=(
+            "### SOURCE-SUPPORTED FINDINGS\nA fact.\n\n"
+            "### SOURCES\n- https://example.com/source\n"
+        ),
+    )
+
+    validation = validate_report(state)
+
+    assert validation.ok
+    assert validation.problems == ()
+
+
+def test_report_citing_unretrieved_sources_is_flagged() -> None:
+    """Would catch the audited golf-report case: cited sources that were
+    never retrieved still passing every structural check."""
+    state = RunState(
+        run_id="r",
+        question="musical onset detection",
+        model="m",
+        started_at=datetime.now(UTC),
+        evidence=[_evidence("https://example.com/real")],
+        final_report=(
+            "### SOURCE-SUPPORTED FINDINGS\nGolf swing timing improves.\n\n"
+            "### SOURCES\n- https://golf.example/swing-tips\n"
+        ),
+    )
+
+    validation = validate_report(state)
+
+    assert not validation.ok
+    assert any("golf.example/swing-tips" in problem for problem in validation.problems)
+
+
+def test_non_fallback_report_without_any_evidence_is_flagged() -> None:
+    """Would catch a 'completed' report supported by zero persisted sources."""
+    state = RunState(
+        run_id="r",
+        question="q",
+        model="m",
+        started_at=datetime.now(UTC),
+        final_report="### SOURCE-SUPPORTED FINDINGS\nA confident claim.\n",
+    )
+
+    validation = validate_report(state)
+
+    assert not validation.ok
+    assert any("no retrieved evidence" in problem for problem in validation.problems)
+
+
+def test_fallback_report_is_not_double_flagged() -> None:
+    """The fallback report already marks the run degraded via state.errors;
+    validation should not invent additional problems for it."""
+    state = RunState(
+        run_id="r",
+        question="q",
+        model="m",
+        started_at=datetime.now(UTC),
+        errors=["model error: unavailable"],
+        final_report=(
+            "### SOURCE-SUPPORTED FINDINGS\nNo final model report was available.\n\n"
+            "### SOURCES\n- No sources retrieved.\n"
+        ),
+    )
+
+    validation = validate_report(state)
+
+    assert validation.ok
+
+
+def test_tool_shaped_report_content_is_flagged() -> None:
+    state = RunState(
+        run_id="r",
+        question="q",
+        model="m",
+        started_at=datetime.now(UTC),
+        evidence=[_evidence()],
+        final_report='{"name": "search_technical", "arguments": {"query": "q"}}',
+    )
+
+    validation = validate_report(state)
+
+    assert not validation.ok
+    assert any("tool call" in problem for problem in validation.problems)
 
 
 def test_report_includes_required_sections_source_urls_and_jsonl_provenance(
@@ -43,7 +148,11 @@ def test_report_includes_required_sections_source_urls_and_jsonl_provenance(
     assert "### UNKNOWNS / UNCERTAINTIES" in report
     assert "https://redirected.example/source" in report
     assert log[-1]["run_id"] == "run-1"
-    assert log[-1]["report_path"] == str(paths.report_path)
+    # Artifact paths are persisted relative to the run directory so records
+    # remain meaningful when the outputs tree moves between machines.
+    assert log[-1]["report_file"] == "report.md"
+    assert log[-1]["events_file"] == "events.jsonl"
+    assert log[-1]["status"] == "completed"
     evidence_text = tmp_path / "run-1" / "evidence" / "source-001.txt"
     evidence_metadata = tmp_path / "run-1" / "evidence" / "source-001.json"
     assert evidence_text.read_text(encoding="utf-8") == "normalized evidence"

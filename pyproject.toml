@@ -6,11 +6,14 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = []
 
+# Upper bounds keep the lint/type gate stable: ruff's default ruleset and
+# basedpyright's diagnostics both widen across minor versions, and an
+# unconstrained upgrade would silently change what "passing" means.
 [dependency-groups]
 dev = [
-    "basedpyright>=1.24.0",
-    "pytest>=8.3.0",
-    "ruff>=0.9.0",
+    "basedpyright>=1.24.0,<2.0",
+    "pytest>=8.3.0,<10",
+    "ruff>=0.16.4,<0.17",
 ]
 
 [project.scripts]
@@ -23,7 +26,13 @@ build-backend = "uv_build"
 [tool.ruff]
 target-version = "py312"
 
+[tool.ruff.lint.per-file-ignores]
+# Claude Code hooks deliberately fail open: a crash in a hook must never
+# brick the session, so blind `except Exception` / try-except-pass is the
+# intended design there, not an oversight. Everything else still applies.
+".claude/hooks/*.py" = ["BLE001", "S110"]
+
 [tool.basedpyright]
 pythonVersion = "3.12"
 typeCheckingMode = "standard"
-include = ["src"]
+include = ["src", "tests", ".claude/hooks"]

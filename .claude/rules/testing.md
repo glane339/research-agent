@@ -47,5 +47,8 @@ after your last Python edit this turn; it does not check that it passed, and
 it cannot verify you ran the *right* one. Passing the reminder is not the
 same as being validated.
 
-Don't run the full suite as ceremony for changes that don't touch Python
-source (docs, `.claude/` config, `CLAUDE.md`).
+Don't run the full suite as ceremony for ordinary docs, `.claude/` config,
+or `CLAUDE.md` changes that don't touch Python. Changes to
+`.claude/hooks/*.py` are Python changes: run the relevant hook regression
+tests plus `uv run ruff check .`, `uv run ruff format --check .`, and
+`uv run basedpyright`; run the full suite before calling a hook change done.

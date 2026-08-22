@@ -1,5 +1,10 @@
 # Research Agent v0.1 Implementation Plan
 
+> **Historical document.** Original plan as written on 2026-08-21. The
+> shipped v0.1 renamed `search_web` to `search_technical` and wired
+> OpenAlex + GitHub as the live default providers instead of DuckDuckGo.
+> `README.md` describes current behavior.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Build a bounded local technical-research CLI using Ollama Hermes, web search, safe source retrieval, provenance, and reports.

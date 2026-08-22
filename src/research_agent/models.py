@@ -54,3 +54,4 @@ class RunState:
     events: list[dict[str, Any]] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     final_report: str = ""
+    finished_at: datetime | None = None

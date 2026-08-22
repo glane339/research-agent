@@ -29,10 +29,21 @@ Optional limit:
 uv run research-agent "question" --max-iterations 3
 ```
 
-Each run writes `outputs/<run-id>/report.md` and `events.jsonl`. Reports contain
-the required evidence, inference, uncertainty, investigation, and source
-sections. JSONL records the question, model, configured limits, tool activity,
-searches, retrievals, failures, and output paths.
+Each run writes `outputs/<run-id>/` containing `run.json` (run metadata and
+provenance: status, timings, configured limits, generation options, model
+digest when available, repository SHA, system-prompt hash), `events.jsonl`
+(appended and flushed as events happen, so an interrupted run keeps its
+history), `report.md`, and `evidence/`. Retrieved evidence is written the
+moment it is captured. Finished runs are also appended to
+`outputs/runs-index.jsonl`, an append-only ledger with content hashes —
+tamper evidence against accidental rewriting, not a cryptographic guarantee.
+
+A run whose report cites sources that were never retrieved, has no
+supporting evidence, or consists of a malformed tool call is recorded with
+status `degraded` (the specific problems appear in `run.json` under
+`report_validation`) instead of passing as a clean success. A run
+interrupted mid-flight stays identifiable: its `run.json` status remains
+`running`.
 
 ## Safety boundaries and limitations
 

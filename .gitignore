@@ -6,4 +6,6 @@ __pycache__/
 .ruff_cache/
 outputs/
 .pytest-capture-green/
+.pytest-capture-red/
+/experiments/
 .claude/settings.local.json

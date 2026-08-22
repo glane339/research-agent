@@ -1,7 +1,9 @@
 # Claude Code environment — setup record
 
 Bootstrap performed 2026-08-21 on this Windows machine, for the
-`research-agent` repo (`feat/research-agent-v0.1`, no remote configured).
+`research-agent` repo (`feat/research-agent-v0.1`; no remote was configured
+at bootstrap time — an `origin` remote exists now, so the "no remote"
+preconditions in the deferred-candidate tables below are stale).
 Claude Code 2.1.239 (npm global install), already current for the `latest`
 channel at the time of setup. See the final handoff message in the session
 transcript for the full validation/security summary; this file is the

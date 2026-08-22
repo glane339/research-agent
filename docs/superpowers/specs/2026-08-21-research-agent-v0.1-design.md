@@ -1,5 +1,12 @@
 # Research Agent v0.1 Design
 
+> **Historical document.** This is the original design as written on
+> 2026-08-21. The shipped v0.1 differs in two ways: the search tool is named
+> `search_technical` (not `search_web`), and the live default providers are
+> OpenAlex + GitHub repository search — DuckDuckGo HTML search exists in
+> `search.py` but is not wired in. `README.md` and
+> `.claude/rules/research-integrity.md` describe the current behavior.
+
 ## Goal
 
 Provide a safe, local command-line technical-research workflow using `hermes3:8b` through Ollama: plan, search, retrieve public evidence, reason within hard limits, and write a source-backed Markdown report with JSONL provenance.

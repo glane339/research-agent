@@ -1,4 +1,5 @@
 import io
+from email.message import Message
 from typing import Self
 
 import pytest
@@ -58,7 +59,9 @@ def test_retriever_limits_body_and_preserves_untrusted_html_as_text() -> None:
 class FakeResponse:
     def __init__(self, body: bytes, content_type: str, url: str) -> None:
         self._body = io.BytesIO(body)
-        self.headers = {"Content-Type": content_type}
+        headers = Message()
+        headers["Content-Type"] = content_type
+        self.headers = headers
         self._url = url
 
     def read(self, size: int = -1) -> bytes:

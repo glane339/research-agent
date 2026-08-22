@@ -7,7 +7,12 @@ from uuid import uuid4
 
 from .config import ResearchConfig
 from .models import Evidence, RetrievalResult, RunState, ToolCall
-from .ollama import TOOL_DEFINITIONS, ModelReply, OllamaRequestError
+from .ollama import (
+    TOOL_DEFINITIONS,
+    ModelReply,
+    OllamaRequestError,
+    detect_tool_shaped_content,
+)
 from .query_planner import plan_queries
 from .search import SearchProvider, SearchProviderError
 
@@ -32,6 +37,17 @@ class Retriever(Protocol):
     def retrieve(self, url: str) -> RetrievalResult: ...
 
 
+class RunObserver(Protocol):
+    """Receives run state incrementally so it can be persisted as it happens
+    instead of only after the run returns (crash resilience)."""
+
+    def on_run_started(self, state: RunState) -> None: ...
+
+    def on_event(self, event: dict[str, object]) -> None: ...
+
+    def on_evidence(self, evidence: Evidence) -> None: ...
+
+
 class ResearchController:
     def __init__(
         self,
@@ -39,11 +55,13 @@ class ResearchController:
         search_provider: SearchProvider,
         retriever: Retriever,
         config: ResearchConfig,
+        observer: RunObserver | None = None,
     ) -> None:
         self._model = model
         self._search = search_provider
         self._retriever = retriever
         self._config = config
+        self._observer = observer
 
     def run(self, question: str) -> RunState:
         state = RunState(
@@ -52,6 +70,14 @@ class ResearchController:
             model=self._config.model,
             started_at=datetime.now(UTC),
         )
+        if self._observer is not None:
+            self._observer.on_run_started(state)
+        try:
+            return self._run(state, question)
+        finally:
+            state.finished_at = datetime.now(UTC)
+
+    def _run(self, state: RunState, question: str) -> RunState:
         messages: list[dict[str, object]] = [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": question},
@@ -85,6 +111,24 @@ class ResearchController:
                 break
             messages.append({"role": "assistant", "content": reply.content})
             if not reply.tool_calls:
+                if detect_tool_shaped_content(reply.content):
+                    self._record(
+                        state,
+                        "malformed_tool_call_content",
+                        content_preview=reply.content[:200],
+                    )
+                    messages.append(
+                        {
+                            "role": "user",
+                            "content": (
+                                "Your previous reply was a tool call emitted as "
+                                "plain text and was NOT executed. Either use the "
+                                "structured tool-calling interface, or produce "
+                                "the final Markdown research report."
+                            ),
+                        }
+                    )
+                    continue
                 state.final_report = reply.content
                 break
             for call in reply.tool_calls:
@@ -176,6 +220,8 @@ class ResearchController:
                 content_sha256=content_sha256,
             )
             state.evidence.append(evidence)
+            if self._observer is not None:
+                self._observer.on_evidence(evidence)
             self._record(
                 state,
                 "source_retrieved",
@@ -198,11 +244,11 @@ class ResearchController:
     def _tool_error(message: str) -> str:
         return f"TOOL ERROR: {message}"
 
-    @staticmethod
-    def _record(state: RunState, event: str, **data: object) -> None:
-        state.events.append(
-            {"timestamp": datetime.now(UTC).isoformat(), "event": event, **data}
-        )
+    def _record(self, state: RunState, event: str, **data: object) -> None:
+        record = {"timestamp": datetime.now(UTC).isoformat(), "event": event, **data}
+        state.events.append(record)
+        if self._observer is not None:
+            self._observer.on_event(record)
 
     @staticmethod
     def _fallback_report(state: RunState) -> str:

@@ -37,17 +37,29 @@ def main() -> None:
 
     try:
         result = subprocess.run(
-            ["uv", "run", "ruff", "check", "--quiet", "--output-format=concise", file_path],
+            [
+                "uv",
+                "run",
+                "ruff",
+                "check",
+                "--quiet",
+                "--output-format=concise",
+                file_path,
+            ],
             cwd=project_dir,
             capture_output=True,
             text=True,
             timeout=15,
+            check=False,
         )
     except Exception:
         sys.exit(0)
 
     if result.returncode != 0 and result.stdout.strip():
-        print(f"ruff found issues in {file_path}:\n{result.stdout.strip()}", file=sys.stderr)
+        print(
+            f"ruff found issues in {file_path}:\n{result.stdout.strip()}",
+            file=sys.stderr,
+        )
         sys.exit(2)
 
     sys.exit(0)

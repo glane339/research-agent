@@ -16,7 +16,7 @@ design rationale: `docs/superpowers/specs/2026-08-21-research-agent-v0.1-design.
 
 ## What the model (Hermes, via Ollama) is allowed to do
 
-Exactly two typed tools: `search_web` and `retrieve_source`. No shell,
+Exactly two typed tools: `search_technical` and `retrieve_source`. No shell,
 filesystem, repository, or arbitrary-network capability, ever. Don't add a
 third tool or broaden either tool's surface without treating it as a
 security-relevant design change, not a routine feature add.
